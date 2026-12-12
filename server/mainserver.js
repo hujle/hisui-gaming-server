@@ -440,7 +440,6 @@ class MainServer {
 	}
 
 	onMessage(client, req) {
-		if(client.isBanned) return;
 		let data = req.data;
 		if(typeof data === "string") return;
 		if (!Buffer.isBuffer(data) || data.length === 0) {
@@ -450,10 +449,14 @@ class MainServer {
 		let type = data.readUint8(0);
 		switch(type) {
 			case 0:
+			    // Map join/change packets must also be accepted from banned
+			    // clients: a banned client stays joined to its map (invisibly
+			    // to the other players) so it keeps receiving their packets.
 			    this.onMapPacket(client, data)
 			break;
 
 			case 1:
+			    if(client.isBanned) return;
 			    if(client.map)
 			        client.map.processPacket(client, data.slice(1));
 			break;

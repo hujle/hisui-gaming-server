@@ -106,10 +106,17 @@ class MClient {
 
 	setBanned(banned) {
 		const next = Boolean(banned);
-		if (next && !this.#banned && this.#map) {
-			this.#map.disconnectClient(this);
-		}
+		if (next === this.#banned) return;
 		this.#banned = next;
+		if (!this.#map) return;
+		// Keep the client joined to its map while banned so it keeps
+		// receiving packets from the other players; the map only hides
+		// it from them (and shows it again on unban).
+		if (next) {
+			this.#map.clientBanned(this);
+		} else {
+			this.#map.clientUnbanned(this);
+		}
 	}
 
 	// Room the receiver is in, written at the end of connect/inmap/disconnect

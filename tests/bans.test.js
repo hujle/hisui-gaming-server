@@ -176,6 +176,122 @@ test('map: packets from a banned client are ignored and not broadcast', () => {
 		'banned client must still receive packets from other players');
 });
 
+test('map: banned client receives connect/disconnect of later joiners and leavers', () => {
+	const gameserver = new GameServer('test', null);
+	const map = gameserver.getMap(4);
+	const normal = makeClient(1);
+	const banned = makeClient(2, true);
+
+	map.connectClient(normal);
+	map.connectClient(banned);
+	normal.clear();
+	banned.clear();
+
+	const lateJoiner = makeClient(3);
+	map.connectClient(lateJoiner);
+
+	assert.ok(banned.sent().some((m) => m[0] === 'connect' && m[1] === 3),
+		'banned client must receive connect about a player joining after it');
+	assert.ok(!lateJoiner.sent().some((m) => (m[0] === 'connect' || m[0] === 'inmap') && m[1] === 2),
+		'late joiner must not be told about the banned client');
+
+	banned.clear();
+	map.disconnectClient(lateJoiner);
+	assert.ok(banned.sent().some((m) => m[0] === 'disconnect' && m[1] === 3),
+		'banned client must receive disconnect about a player leaving');
+});
+
+test('client: client banned mid-session keeps receiving packets from other players', async () => {
+	const MClient = require('../client/mclient');
+	const WebSocket = require('ws');
+
+	const gameserver = new GameServer('test', null);
+	const fakeMainServer = { getGameServer: () => gameserver };
+	const sent = [];
+	const ws = {
+		readyState: WebSocket.OPEN,
+		send: (data) => sent.push(Buffer.from(data))
+	};
+	const request = {
+		headers: {},
+		socket: { remoteAddress: '127.0.0.1' },
+		url: 'http://localhost/?game=test'
+	};
+
+	const client = new MClient(ws, request, fakeMainServer);
+	const map = gameserver.getMap(5);
+	client.map = map;
+
+	const normal = makeClient(9001);
+	map.connectClient(normal);
+	normal.clear();
+	sent.length = 0;
+
+	client.setBanned(true);
+	assert.equal(client.isBanned, true);
+	assert.equal(map.clients[client.connectionId], client,
+		'banned client must stay subscribed to its map as a receiver');
+	assert.equal(map.clientCount, 2, 'banning must not drop the client from the map count');
+	assert.ok(normal.sent().some((m) => m[0] === 'disconnect' && m[1] === client.connectionId),
+		'other players must be told the banned client left');
+
+	// packets from other players still reach the banned client
+	normal.clear();
+	sent.length = 0;
+	map.processDataPacket(normal, {
+		flags: { broadcastForMap: 1 },
+		slot: 9,
+		data: Buffer.from([7])
+	});
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.ok(sent.some((data) => data[0] === 3),
+		'banned client must receive mdata packets from other players');
+
+	// but nothing the banned client sends is broadcast
+	normal.clear();
+	map.processDataPacket(client, {
+		flags: { broadcastForMap: 1 },
+		slot: 9,
+		data: Buffer.from([42])
+	});
+	assert.equal(normal.sent().length, 0, 'normal client must not receive data from banned client');
+
+	// unbanning announces the client again and must not duplicate the leave
+	client.setBanned(false);
+	assert.ok(normal.sent().some((m) => m[0] === 'connect' && m[1] === client.connectionId),
+		'other players must be told the client is back after unban');
+	assert.equal(map.clients[client.connectionId], client);
+	assert.equal(map.clientCount, 2, 'unbanning must not change the map count');
+});
+
+test('mainserver: banned client can join a map but its data packets are dropped', () => {
+	const MainServer = require('../server/mainserver');
+	const server = Object.create(MainServer.prototype);
+
+	let processed = 0;
+	const client = {
+		isBanned: true,
+		map: null,
+		game: {
+			getMap: (id) => ({ id, processPacket: () => { processed++; } })
+		}
+	};
+
+	// type 0: map join packet for map 7 - must be accepted while banned so
+	// the client is in the map and receives other players' packets
+	server.onMessage(client, { data: Buffer.from([0, 7, 0]) });
+	assert.equal(client.map && client.map.id, 7,
+		'banned client must be able to join a map');
+
+	// type 1: data packet - must be dropped while banned
+	server.onMessage(client, { data: Buffer.from([1, 99]) });
+	assert.equal(processed, 0, 'data packets from a banned client must be dropped');
+
+	client.isBanned = false;
+	server.onMessage(client, { data: Buffer.from([1, 99]) });
+	assert.equal(processed, 1, 'data packets must be accepted again after unban');
+});
+
 test('ban routes: enforce roles, ban by accountId or username, and unban', async () => {
 	const express = require('express');
 	const http = require('http');
