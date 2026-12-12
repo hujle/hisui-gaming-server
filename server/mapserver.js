@@ -164,10 +164,8 @@ class MapServer {
 
 	disconnectClient(client) {
 		delete this.clients[client.connectionId];
-		if(!client.isBanned) {
-			for(let c in this.clients) {
-				this.clients[c].sendDisconnectPacket(client);
-			}
+		for(let c in this.clients) {
+			this.clients[c].sendDisconnectPacket(client);
 		}
 		this.clientCount--;
 		this.npcSync?.clientLeft(client);
