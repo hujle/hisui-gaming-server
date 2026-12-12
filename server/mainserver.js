@@ -13,7 +13,7 @@ const conf = require('../conf/conf');
 const authRoutes = require('./auth-routes');
 const createFriendsRouter = require('./friends-routes');
 const createBanRouter = require('./ban-routes');
-const { validateSession } = require('./database');
+const { validateSession, isAccountBanned, isIpBanned } = require('./database');
 const { saveCapture, getCaptures, deleteCapture } = require('./database');
 const { optionalAuth } = require('./auth-routes');
 const { loadEmojis } = require("./emojis-load.js");
@@ -147,13 +147,24 @@ class MainServer {
 		return null;
 	}
 
+	findClientByAccountId(accountId) {
+		const id = String(accountId);
+		for (const name in this.gameservers) {
+			const clients = this.gameservers[name].clients;
+			for (const cid in clients) {
+				if (clients[cid].accountId && String(clients[cid].accountId) === id) return clients[cid];
+			}
+		}
+		return null;
+	}
+
 	setAccountBanned(accountId, banned) {
 		const id = String(accountId);
 		for (const name in this.gameservers) {
 			const clients = this.gameservers[name].clients;
 			for (const cid in clients) {
 				if (clients[cid].accountId && String(clients[cid].accountId) === id) {
-					clients[cid].setBanned(banned);
+					clients[cid].setBanned(Boolean(banned) || isIpBanned(clients[cid].ip));
 				}
 			}
 		}
@@ -164,7 +175,7 @@ class MainServer {
 			const clients = this.gameservers[name].clients;
 			for (const cid in clients) {
 				if (clients[cid].ip === ip) {
-					clients[cid].setBanned(banned);
+					clients[cid].setBanned(Boolean(banned) || (clients[cid].accountId ? isAccountBanned(clients[cid].accountId) : false));
 				}
 			}
 		}

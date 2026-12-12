@@ -48,7 +48,8 @@ function createBanRouter(mainserver) {
     });
 
     router.post('/bans/account', requireAuth, requireModerator, (req, res) => {
-        const { accountId, connectionId, username, game, reason, expiresAt } = req.body || {};
+        const { accountId, connectionId, username, game, reason, expiresAt, banIp: banIpOption } = req.body || {};
+        const shouldBanIp = banIpOption === true || banIpOption === 'true';
 
         let normalizedExpiresAt = null;
         if (expiresAt !== undefined && expiresAt !== null && expiresAt !== '') {
@@ -93,12 +94,38 @@ function createBanRouter(mainserver) {
             if ((targetAccount.role ?? 0) >= (req.auth.role ?? 0)) {
                 return res.status(403).json({ error: 'Insufficient role to ban this user' });
             }
+            if (shouldBanIp) {
+                if (!targetClient) {
+                    targetClient = mainserver.findClientByAccountId?.(targetAccount.id) ?? null;
+                }
+                if (!targetClient) {
+                    const lookupName = targetAccount.username || (typeof username === 'string' && username.trim() ? username.trim() : null);
+                    if (lookupName) {
+                        targetClient = mainserver.findClientByUsername?.(lookupName, typeof game === 'string' ? game : null) ?? null;
+                    }
+                }
+                if (!targetClient?.ip) {
+                    return res.status(400).json({ error: 'Cannot ban IP address: player is not online' });
+                }
+                const moderatorClient = mainserver.findClientByAccountId?.(req.auth.accountId) ?? null;
+                if (moderatorClient?.ip && moderatorClient.ip === targetClient.ip) {
+                    return res.status(400).json({ error: 'Cannot ban your own IP address' });
+                }
+            }
             const ban = banAccount(targetAccount.id, normalizedReason, bannedBy, normalizedExpiresAt);
             mainserver.setAccountBanned?.(targetAccount.id, true);
-            return res.json({ success: true, type: 'account', ban });
+            let ipBan = null;
+            if (shouldBanIp) {
+                ipBan = banIp(targetClient.ip, normalizedReason, bannedBy, normalizedExpiresAt);
+                mainserver.setIpBanned?.(targetClient.ip, true);
+            }
+            return res.json({ success: true, type: 'account', ban, ipBan });
         }
 
         if (targetClient) {
+            if (shouldBanIp && !targetClient.ip) {
+                return res.status(400).json({ error: 'Cannot ban IP address: player is not online' });
+            }
             let ban = null;
             if (targetClient.ip) {
                 ban = banIp(targetClient.ip, normalizedReason, bannedBy, normalizedExpiresAt);
