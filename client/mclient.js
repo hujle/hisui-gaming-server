@@ -123,9 +123,9 @@ class MClient {
 	}
 
 	// Room the receiver is in, written at the end of connect/inmap/disconnect
-	// packets and data packets. The packets can reach a client after it already
-	// moved to another room: the client compares this with its current room and
-	// ignores the ones meant for the room it left.
+	// packets. The packets can reach a client after it already moved to another
+	// room: the client compares this with its current room and ignores the ones
+	// meant for the room it left.
 	get #mapId() {
 		return this.#map ? this.#map.id : 0;
 	}
@@ -166,10 +166,11 @@ class MClient {
 			LogHelper.warn(`Rejected outgoing data slot ${mdataSlot.slot}: payload exceeds the 16-bit wire limit`);
 			return;
 		}
+		const mapId = mdataSlot.owner?.map?.id ?? 0;
 		this.#pendingMData.push({
 			scope: mdataSlot.scope,
 			ownerAccountId: mdataSlot.owner.accountId ? BigInt(mdataSlot.owner.accountId) : BigInt(0),
-			mapId: this.#mapId,
+			mapId,
 			slot: mdataSlot.slot,
 			blob: mdataSlot.blob
 		});
