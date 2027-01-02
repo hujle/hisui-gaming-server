@@ -80,6 +80,7 @@ class MainServer {
 	#dailyQuestTimer;
 	#dailyTargets;
 	#dailyTargetsDay;
+	#otherGameCharsetsCache = new Map();
 	constructor (hostArgs) {
 		this.#clients = {};
 		this.gameservers = new Map();
@@ -232,6 +233,50 @@ class MainServer {
 		this.#excludedQuestMapIds = excludedQuestMapIds;
 		this.#dailyTargets = new Map();
 		this.#dailyTargetsDay = null;
+		this.#otherGameCharsetsCache = new Map();
+	}
+
+	#getGameCharsets(gameId) {
+		if (this.#otherGameCharsetsCache.has(gameId)) {
+			return this.#otherGameCharsetsCache.get(gameId);
+		}
+		const indexPath = path.join(this.#frontendPath, 'games', gameId, 'index.json');
+		const entries = [];
+		try {
+			const parsed = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+			const charset = parsed?.cache?.charset || {};
+			const imageFile = /\.(png|bmp|xyz)$/i;
+			for (const [sheet, filename] of Object.entries(charset)) {
+				if (typeof filename === 'string' && imageFile.test(filename) && !imageFile.test(sheet)) {
+					entries.push([sheet, filename]);
+				}
+			}
+		} catch (error) {
+			if (error.code !== 'ENOENT') {
+				LogHelper.warn(`Could not read charsets for game ${gameId}: ${error.message}`);
+			}
+		}
+		this.#otherGameCharsetsCache.set(gameId, entries);
+		return entries;
+	}
+
+	#mergeOtherGameCharsets(currentGameId, targetCharset) {
+		if (!targetCharset || typeof targetCharset !== 'object') return;
+		for (const otherGame of this.#gameNames) {
+			if (otherGame === currentGameId) continue;
+			const otherPrefixLower = otherGame.toLowerCase();
+			for (const [sheet, filename] of this.#getGameCharsets(otherGame)) {
+				const prefixedSheet = sheet.startsWith('$')
+					? `$${otherPrefixLower}_${sheet.slice(1)}`
+					: `${otherPrefixLower}_${sheet}`;
+				const prefixedFilename = filename.startsWith('$')
+					? `$${otherGame}_${filename.slice(1)}`
+					: `${otherGame}_${filename}`;
+				if (!Object.hasOwn(targetCharset, prefixedSheet)) {
+					targetCharset[prefixedSheet] = prefixedFilename;
+				}
+			}
+		}
 	}
 
 	#isValidGame(name) {
@@ -786,6 +831,7 @@ class MainServer {
 						path.join(this.#frontendPath, 'CustomCharSets')
 					);
 					Object.assign(gameIndex.cache.charset, customCharsets);
+					this.#mergeOtherGameCharsets(gameId, gameIndex.cache.charset);
 				} catch (error) {
 					LogHelper.warn(`Could not add custom charsets to game ${gameId}: ${error.message}`);
 					return res.status(500).type('text/plain').send('Could not process game index');
@@ -826,8 +872,47 @@ class MainServer {
 				}
 			}
 
-			// With a root, only the part below it is checked for dot folders and "..".
-			res.sendFile(`CustomCharSets/${req.params.filename}`, { root: this.#frontendPath });
+			const customCharsetPath = path.join(this.#frontendPath, 'CustomCharSets', filename);
+			try {
+				if (fs.statSync(customCharsetPath).isFile()) {
+					return res.sendFile(`CustomCharSets/${filename}`, { root: this.#frontendPath });
+				}
+			} catch (error) {
+				if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') {
+					LogHelper.warn(`Could not check custom charset ${filename}: ${error.message}`);
+					return res.status(500).type('text/plain').send('Could not read custom charset');
+				}
+			}
+
+			const otherGames = [...this.#gameNames]
+				.filter((name) => name !== gameId)
+				.sort((a, b) => b.length - a.length);
+			for (const otherGame of otherGames) {
+				let origFilename = null;
+				if (filename.startsWith(`${otherGame}_`)) {
+					origFilename = filename.slice(otherGame.length + 1);
+				} else if (filename.startsWith(`$${otherGame}_`)) {
+					origFilename = `$${filename.slice(otherGame.length + 2)}`;
+				}
+				if (!origFilename || path.basename(origFilename) !== origFilename || origFilename.includes('\\')) {
+					continue;
+				}
+				const otherCharsetPath = path.join(this.#frontendPath, 'games', otherGame, 'CharSet', origFilename);
+				try {
+					if (fs.statSync(otherCharsetPath).isFile()) {
+						return res.sendFile(
+							path.join('games', otherGame, 'CharSet', origFilename),
+							{ root: this.#frontendPath }
+						);
+					}
+				} catch (error) {
+					if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') {
+						LogHelper.warn(`Could not check other game charset ${otherGame}/${origFilename}: ${error.message}`);
+					}
+				}
+			}
+
+			return next();
 		});
 
 		// Account info page: /account (own) and /account/<id> (public profile)

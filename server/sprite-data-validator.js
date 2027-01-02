@@ -6,8 +6,8 @@
 const KINDS = ['frame-sets', 'sprite-overrides'];
 
 const MAX_ID_LENGTH = 40;
-// A sheet name travels in a sprite packet that holds 63 characters
-const MAX_SHEET_NAME = 63;
+// Maximum length of a sheet name (including cross-game prefix)
+const MAX_SHEET_NAME = 128;
 // Names can be in any script: a name of 63 characters is at most this many bytes
 const MAX_SHEET_NAME_BYTES = 4 * MAX_SHEET_NAME;
 
